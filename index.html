@@ -144,6 +144,16 @@ $("import").onchange = async e => {
   } catch { alert("That file isn’t a calendar backup."); }
   e.target.value = "";
 };
+  function occursOn(e, day) {            // dates look like "2026-12-25"
+  if (e.date === day) return true;
+  if (day < e.date) return false;      // not started yet
+  if (e.repeat === "daily") return true;
+  if (e.repeat === "weekly")
+    return new Date(day).getDay() === new Date(e.date).getDay();
+  if (e.repeat === "yearly")
+    return day.slice(5) === e.date.slice(5);  // matches "12-25"
+  return false;
+}
 render();
 </script>
 </body>
