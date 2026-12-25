@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My three-strand calendar</title>
+<style>
+:root{--bg:#f3f6f8;--card:#fff;--ink:#172a3a;--line:#d5dee5;--masters:#6b3fa0;--life:#0f7b6c;--work:#b45309;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#111b24;--card:#1a2733;--ink:#e8eef2;--line:#314353;--masters:#b794e6;--life:#4fc3b0;--work:#f0a44b;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:1000px;padding:16px;background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,sans-serif}
+h1{margin:0;font:600 2rem Georgia,serif;flex:1}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+button,input,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 10px}
+button{cursor:pointer}
+.masters{--c:var(--masters)}.life{--c:var(--life)}.work{--c:var(--work)}
+.bar label{border-bottom:4px solid var(--c);padding:4px}
+.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line)}
+.dow,.day{background:var(--card);padding:4px}
+.dow{font-weight:600}
+.day{min-height:96px;cursor:pointer}
+.out{opacity:.45}
+.today b{background:var(--ink);color:var(--card);border-radius:4px;padding:0 5px}
+.ev{display:block;width:100%;text-align:left;margin-top:3px;padding:1px 4px;border:0;border-left:4px solid var(--c);border-radius:2px;font-size:12px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;background:var(--bg)}
+dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:10px;width:min(340px,92vw)}
+dialog form{display:grid;gap:8px}
+</style>
+</head>
+<body>
+<div class="bar">
+  <h1 id="month"></h1>
+  <button id="prev" aria-label="Previous month">‹</button>
+  <button id="now">Today</button>
+  <button id="next" aria-label="Next month">›</button>
+  <button id="add">Add event</button>
+</div>
+<div class="bar" id="filters"></div>
+<div class="grid" id="grid"></div>
+<div class="bar" style="margin-top:12px">
+  <button id="export">Download backup</button>
+  <label>Restore backup <input type="file" id="import" accept=".json"></label>
+</div>
+
+<dialog id="dlg">
+  <form method="dialog" id="form">
+    <input name="title" placeholder="Title" required>
+    <input name="date" type="date" required>
+    <input name="time" type="time">
+    <select name="cat"></select>
+    <label><input type="checkbox" name="weekly"> Repeats weekly</label>
+    <button value="save">Save event</button>
+    <button value="delete" id="del" formnovalidate>Delete event</button>
+    <button value="cancel" formnovalidate>Cancel</button>
+  </form>
+</dialog>
+
+<script>
+const CATS = {masters:"Masters", life:"General life", work:"Supervisor job"};
+const KEY = "strand-calendar";
+const $ = id => document.getElementById(id);
+const form = $("form"), f = form.elements;
+let events = [], view = new Date(), editing = null;
+const shown = new Set(Object.keys(CATS));
+try { events = JSON.parse(localStorage.getItem(KEY)) || []; } catch {}
+
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(events)); } catch { alert("Couldn’t save in this browser. Download a backup."); } };
+const iso = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+const el = (tag, cls, text) => { const e = document.createElement(tag); e.className = cls; e.textContent = text ?? ""; return e; };
+
+for (const [key, name] of Object.entries(CATS)) {
+  f.cat.add(new Option(name, key));
+  const label = el("label", key), box = el("input", "");
+  box.type = "checkbox"; box.checked = true;
+  box.onchange = () => { box.checked ? shown.add(key) : shown.delete(key); render(); };
+  label.append(box, " " + name);
+  $("filters").append(label);
+}
+
+// A weekly event appears on the same weekday from its start date onwards
+const occursOn = (e, day) => e.date === day ||
+  (e.weekly && day > e.date && new Date(day).getDay() === new Date(e.date).getDay());
+
+function open(event, date) {
+  editing = event;
+  form.reset();
+  f.date.value = date;
+  if (event) {
+    for (const k of ["title","date","time","cat"]) f[k].value = event[k];
+    f.weekly.checked = event.weekly;
+  }
+  $("del").hidden = !event;
+  $("dlg").returnValue = "";
+  $("dlg").showModal();
+}
+
+$("dlg").onclose = () => {
+  const action = $("dlg").returnValue;
+  if (action !== "save" && action !== "delete") return;
+  events = events.filter(e => e !== editing);
+  if (action === "save") events.push({title:f.title.value, date:f.date.value, time:f.time.value, cat:f.cat.value, weekly:f.weekly.checked});
+  save(); render();
+};
+
+function render() {
+  $("month").textContent = view.toLocaleDateString("en-GB", {month:"long", year:"numeric"});
+  const grid = $("grid");
+  grid.replaceChildren(..."Mon Tue Wed Thu Fri Sat Sun".split(" ").map(d => el("div","dow",d)));
+  const y = view.getFullYear(), m = view.getMonth();
+  const offset = (new Date(y, m, 1).getDay() + 6) % 7;
+  for (let i = 0; i < 42; i++) {
+    const d = new Date(y, m, 1 - offset + i), day = iso(d);
+    const cell = el("div", "day" + (d.getMonth() !== m ? " out" : "") + (day === iso(new Date()) ? " today" : ""));
+    const num = el("b", "", d.getDate());
+    cell.append(num);
+    cell.onclick = () => open(null, day);
+    events.filter(e => shown.has(e.cat) && occursOn(e, day))
+      .sort((a,b) => a.time.localeCompare(b.time))
+      .forEach(e => {
+        const b = el("button", "ev " + e.cat, `${e.time} ${e.title}`);
+        b.title = b.textContent;
+        b.onclick = click => { click.stopPropagation(); open(e, e.date); };
+        cell.append(b);
+      });
+    grid.append(cell);
+  }
+}
+
+const move = n => { view = new Date(view.getFullYear(), view.getMonth() + n, 1); render(); };
+$("prev").onclick = () => move(-1);
+$("next").onclick = () => move(1);
+$("now").onclick = () => { view = new Date(); render(); };
+$("add").onclick = () => open(null, iso(new Date()));
+$("export").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(events)], {type:"application/json"}));
+  a.download = "calendar-backup.json";
+  a.click();
+};
+$("import").onchange = async e => {
+  try {
+    const data = JSON.parse(await e.target.files[0].text());
+    if (!Array.isArray(data) || !data.every(x => x.title && x.date && CATS[x.cat] && typeof x.time === "string")) throw 0;
+    events = data; save(); render();
+  } catch { alert("That file isn’t a calendar backup."); }
+  e.target.value = "";
+};
+render();
+</script>
+</body>
+</html>
